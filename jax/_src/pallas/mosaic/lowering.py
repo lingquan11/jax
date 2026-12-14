@@ -5638,11 +5638,26 @@ def _poison_memref(ref: ir.Value):
     memref.store(poison_val, ref, [])
     return
 
+  index_type = ir.IndexType.get()
+  zero = arith.constant(index_type, 0)
+  if memref_type.memory_space == ir.Attribute.parse("#tpu.memory_space<smem>"):
+    one = arith.constant(index_type, 1)
+
+    def _store(dim_idx: int, indices: list[ir.Value]):
+      if dim_idx == len(shape):
+        memref.store(poison_val, ref, indices)
+        return
+      loop = scf.ForOp(zero, arith.constant(index_type, shape[dim_idx]), one)
+      with ir.InsertionPoint(loop.body):
+        _store(dim_idx + 1, [*indices, loop.induction_variable])
+        scf.yield_([])
+
+    _store(0, [])
+    return
+
   vector_type = ir.VectorType.get(shape, elem_type)
   poison_vec = vector.broadcast(vector_type, poison_val)
 
-  index_type = ir.IndexType.get()
-  zero = arith.constant(index_type, 0)
   indices = [zero] * len(shape)
   vector.store(poison_vec, ref, indices)
 
